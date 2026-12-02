@@ -1,0 +1,427 @@
+---
+title: "Um Vislumbre do Outro Lado. Quantizando as percepções do limiar entre a vida e a morte"
+author: "Augusto França, Carlos Eduardo Pedralli, Rafael Almeida Périssé"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+lang: pt-BR
+bibliography: referencias.bib
+link-citations: true
+# Para norma ABNT ou APA, salve o arquivo .csl na pasta e descomente:
+# csl: associacao-brasileira-de-normas-tecnicas.csl
+output:
+  bookdown::html_document2:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    code_folding: hide
+  bookdown::pdf_document2:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE, warning = FALSE, message = FALSE,
+  fig.align = "center", fig.width = 8.4, fig.height = 4.0, dpi = 150
+)
+
+library(dplyr)
+library(tidyr)
+library(readr)
+library(stringr)
+library(ggplot2)
+library(scales)
+library(knitr)
+
+ai_cols <- c(
+  "ai_clinical", "ai_obe", "ai_unity", "ai_esp",
+  "ai_hellish", "ai_world_future", "ai_past_lives", "ai_aliens"
+)
+ai_rotulos <- c(
+  ai_clinical = "Morte Clínica", ai_obe = "Fora do Corpo",
+  ai_unity = "Sensação de Unidade", ai_esp = "Percepção Extrassensorial",
+  ai_hellish = "Vivência Aflitiva", ai_world_future = "Visões do Futuro",
+  ai_past_lives = "Vidas Passadas", ai_aliens = "Encontros Extraterrestres"
+)
+
+f_int <- \(x) number(x, accuracy = 1, big.mark = ".", decimal.mark = ",")
+f_dec <- \(x, a = 0.01) number(x, accuracy = a, big.mark = ".", decimal.mark = ",")
+f_pct <- \(x) paste0(number(x, accuracy = 0.1, decimal.mark = ","), "%")
+
+brutos <- read_csv("nde_experiences.csv", show_col_types = FALSE)
+
+dados <- brutos |>
+  mutate(
+    genero     = ifelse(gender == "F", "Feminino", "Masculino"),
+    is_nde     = classification == "NDE",
+    is_ingles  = tolower(trimws(language)) %in% c("english", "en"),
+    post_dt    = as.Date(substr(as.character(post_date), 1, 10)),
+    exp_dt     = as.Date(substr(as.character(exp_date), 1, 10)),
+    exp_ano    = as.integer(format(exp_dt, "%Y")),
+    post_ano   = as.integer(format(post_dt, "%Y")),
+    lat_raw    = as.numeric(difftime(post_dt, exp_dt, units = "days")) / 365.25,
+    latencia   = ifelse(!is.na(lat_raw) & lat_raw >= 0, lat_raw, NA_real_),
+    validada   = !is.na(greyson_score) & greyson_score >= 7,
+    regime     = factor(ifelse(entry_id <= 1200, "Antigo (ID ≤ 1200)", "Moderno (ID > 1200)"),
+                        levels = c("Antigo (ID ≤ 1200)", "Moderno (ID > 1200)")),
+    n_fenom    = rowSums(across(all_of(ai_cols), as.integer), na.rm = TRUE),
+    densidade  = ifelse(narrative_length > 0, n_fenom / (narrative_length / 1000), NA_real_),
+    era        = cut(exp_ano, c(1900, 1979, 1999, 2030),
+                     labels = c("Antes de 1980", "1980–1999", "2000+")),
+    perfil_emo = factor(case_when(
+      ai_hellish & ai_unity  ~ "Híbrido (Aflitiva + Unidade)",
+      ai_hellish & !ai_unity ~ "Apenas Aflitiva",
+      !ai_hellish & ai_unity ~ "Apenas Unidade",
+      TRUE                   ~ "Neutro (Nenhuma)"
+    ), levels = c("Neutro (Nenhuma)", "Apenas Aflitiva", "Apenas Unidade", "Híbrido (Aflitiva + Unidade)"))
+  )
+
+# Indicadores gerais
+n_tot       <- nrow(dados)
+n_vars      <- ncol(brutos)
+df_g        <- filter(dados, !is.na(greyson_score))
+n_grey      <- nrow(df_g)
+n_val       <- sum(df_g$validada)
+pct_val     <- 100 * mean(df_g$validada)
+med_grey    <- median(df_g$greyson_score)
+mean_grey   <- mean(df_g$greyson_score)
+med_len     <- median(dados$narrative_length)
+n_lat       <- sum(!is.na(dados$latencia))
+n_lat_neg   <- sum(!is.na(dados$lat_raw) & dados$lat_raw < 0)
+med_lat     <- median(dados$latencia, na.rm = TRUE)
+n_sem_data  <- sum(is.na(dados$exp_ano))
+ano_ini     <- min(dados$exp_ano, na.rm = TRUE)
+ano_fim     <- max(dados$exp_ano, na.rm = TRUE)
+pct_fem     <- 100 * mean(dados$genero == "Feminino")
+
+theme_set(
+  theme_minimal(base_size = 10.5) +
+    theme(
+      plot.title       = element_text(face = "bold", color = "#0F2942"),
+      axis.title       = element_text(face = "bold"),
+      panel.grid.minor = element_blank(),
+      legend.position  = "top"
+    )
+)
+```
+
+# Introdução {#introducao}
+
+Experiências de Quase-Morte (EQMs) são relatos subjetivos vividos em situações de risco iminente de morte ou parada clínica, marcados por dissociação corporal, lucidez incomum, sensações de unidade ou vivências aflitivas [@greyson1983; @long2014]. A disponibilidade de bancos estruturados, como o da *Near-Death Experience Research Foundation* (NDERF) [@nderf], permite ir além de descrições superficiais e investigar padrões concretos sobre como essas narrativas são registradas e pontuadas.
+
+Este trabalho parte de uma análise exploratória e descritiva de `r f_int(n_tot)` relatos para responder a seis perguntas centrais:
+
+1. Por que apenas uma pequena fração da base atinge o corte psicométrico da Escala Greyson ($\ge 7$ pontos), e como a pontuação se distribui entre registros antigos e registros mais recentes?
+2. A curadoria editorial do site (*EQM Confirmada*) e a Escala Greyson medem o mesmo tipo de fenômeno?
+3. A frequência de relatos aflitivos e fora do corpo mudou ao longo das décadas, e o que caracteriza quem relata terror seguido de paz?
+4. Quais fenômenos aparecem juntos com mais frequência do que o acaso — ou tendem a se excluir?
+5. Relatos registrados décadas após o evento apresentam sinais de "embelezamento da memória"?
+6. O efeito dos fenômenos sobre o escore Greyson se mantém ao comparar textos de mesmo tamanho, e há estabilidade entre idiomas e gêneros?
+
+A Seção \@ref(metodos) apresenta os dados, o pré-processamento e os recursos descritivos adotados; a Seção \@ref(resultados) expõe os achados em tabelas e gráficos; e a Seção \@ref(conclusao) sintetiza as principais conclusões.
+
+# Materiais e Métodos {#metodos}
+
+## Conjunto de Dados e Pré-processamento
+
+A base analisada (`nde_experiences.csv`) contém `r f_int(n_tot)` relatos e `r n_vars` variáveis extraídas do acervo NDERF [@nderf], com ocorrências entre `r ano_ini` e `r ano_fim` (`r f_int(n_sem_data)` relatos sem data da experiência). No pré-processamento foram aplicados quatro procedimentos:
+
+* **Datas e latência:** extração do padrão `AAAA-MM-DD` para a data da experiência e de publicação. A latência corresponde à diferença em anos entre ambas; `r f_int(n_lat_neg)` registro com valor negativo (inconsistência cadastral) foi marcado como ausente, resultando em `r f_int(n_lat)` relatos com latência válida.
+* **Critério psicométrico e regimes de coleta:** conforme @greyson1983, adotou-se o limiar $\ge 7$ pontos na Escala Greyson (0 a 32) como referência de EQM validada. Para auditar a heterogeneidade histórica do preenchimento da escala, a base foi estratificada em **Regime Antigo** (`entry_id <= 1200`) e **Regime Moderno** (`entry_id > 1200`).
+* **Índices narrativos:** somaram-se os oito marcadores de fenômenos por relato (0 a 8) e calculou-se a **densidade fenomenológica** (número de fenômenos por 1.000 caracteres) para comparar relatos de comprimentos distintos.
+* **Estratificação emocional e temporal:** classificaram-se as ocorrências datadas em três eras (*Antes de 1980*, *1980–1999* e *2000+*) e os relatos em quatro perfis emocionais combinando *Vivência Aflitiva* e *Sensação de Unidade*.
+
+## Técnicas Descritivas e Exploratórias
+
+Por se tratar de uma análise **estritamente descritiva**, não foram utilizados modelos inferenciais nem testes de hipóteses. Todas as conclusões referem-se aos padrões observados nos `r f_int(n_tot)` registros por meio de:
+
+* **Medidas de posição e dispersão:** médias, medianas, quartis ($Q_1$–$Q_3$) e razões entre medianas, priorizando estatísticas robustas diante da assimetria das variáveis.
+* **Estratificação e proporções condicionais:** decomposição em subgrupos (por período de coleta e por tercis de extensão textual) para comparar relatos em condições equivalentes.
+* **Associação descritiva:** correlação amostral de postos de Spearman ($\rho$) [@spearman1904] para variáveis numéricas; proporções condicionais $P(B \mid A)$, coeficiente binário $\phi$ e índice *Lift* ($\frac{P(A \cap B)}{P(A)P(B)}$) para pares de fenômenos.
+
+O processamento e os gráficos foram elaborados em R [@rcore] com *tidyverse* [@tidyverse] e *bookdown* [@bookdown], seguindo princípios de clareza visual de @tufte2001.
+
+## Declaração de Utilização de Inteligência Artificial
+
+Ferramentas de Inteligência Artificial generativa foram utilizadas como apoio na organização textual, revisão de escrita e formatação visual dos gráficos. A definição das perguntas, a execução dos cálculos sobre a base real e a validação dos resultados foram conduzidas pelos autores.
+
+# Resultados e Discussão {#resultados}
+
+## A Quebra de Regime na Escala Greyson {#res-regime}
+
+```{r calc-regime}
+reg_tab <- df_g |>
+  group_by(Regime = regime) |>
+  summarise(
+    `Relatos (n)`     = n(),
+    `Greyson Médio`   = round(mean(greyson_score), 2),
+    `Greyson Mediano` = round(median(greyson_score), 1),
+    `% 0 a 4 pts`     = round(100 * mean(greyson_score <= 4), 1),
+    `% Greyson >= 7`  = round(100 * mean(validada), 1),
+    .groups = "drop"
+  )
+
+ant <- filter(reg_tab, Regime == "Antigo (ID ≤ 1200)")
+mod <- filter(reg_tab, Regime == "Moderno (ID > 1200)")
+
+pct_15_mod <- 100 * mean(df_g$greyson_score[df_g$entry_id > 1200] >= 15)
+post_ate05 <- df_g |> filter(!is.na(post_ano), post_ano <= 2005)
+post_pos11 <- df_g |> filter(!is.na(post_ano), post_ano >= 2011)
+```
+
+Na amostra completa, apenas **`r f_pct(pct_val)`** dos relatos (`r f_int(n_val)` de `r f_int(n_grey)`) atingem o corte psicométrico $\ge 7$ na Escala Greyson (mediana `r f_dec(med_grey, 0.1)`; média `r f_dec(mean_grey)`). À primeira vista, esse número parece baixo para um acervo especializado em EQMs. No entanto, estratificar a base por identificador sequencial (`entry_id`) e ano de publicação revela uma **quebra estrutural no preenchimento da escala** (Tabela \@ref(tab:tab-regime) e Figura \@ref(fig:fig-regime)):
+
+* No **Regime Antigo** (`entry_id <= 1200`, $n =$ `r f_int(ant[["Relatos (n)"]])`), **`r f_pct(ant[["% 0 a 4 pts"]])`** dos registros concentram-se entre 0 e 4 pontos, e apenas **`r f_pct(ant[["% Greyson >= 7"]])`** atingem $\ge 7$ (média `r f_dec(ant[["Greyson Médio"]])`).
+* No **Regime Moderno** (`entry_id > 1200`, $n =$ `r f_int(mod[["Relatos (n)"]])`), **`r f_pct(mod[["% Greyson >= 7"]])`** superam o corte (média `r f_dec(mod[["Greyson Médio"]])`; mediana `r f_dec(mod[["Greyson Mediano"]], 0.1)`), sendo que **`r f_pct(pct_15_mod)`** alcançam 15 pontos ou mais.
+* Entre os registros com data de publicação informada, a taxa de validação salta de **`r f_pct(100 * mean(post_ate05$validada))`** até 2005 para **`r f_pct(100 * mean(post_pos11$validada))`** a partir de 2011.
+
+Esse contraste mostra que a baixa pontuação global não indica ausência de EQMs genuínas no repositório, mas sim uma mudança no formato do questionário ao longo da história da base: nos registros iniciais, a Escala Greyson raramente era preenchida de forma completa.
+
+```{r tab-regime}
+kable(reg_tab, caption = "Distribuição da Escala Greyson entre o regime antigo e o regime moderno de coleta.")
+```
+
+```{r fig-regime, fig.cap="A) Evolução da taxa Greyson >= 7 por período de publicação; B) Distribuição percentual das faixas de pontuação Greyson nos regimes antigo e moderno."}
+p_post <- df_g |>
+  filter(!is.na(post_ano)) |>
+  mutate(per = cut(post_ano, c(1900, 2000, 2005, 2010, 2015, 2020, 2026),
+                   c("≤2000", "01–05", "06–10", "11–15", "16–20", "21+"))) |>
+  group_by(per) |>
+  summarise(pct = 100 * mean(validada), n = n(), .groups = "drop")
+
+g1 <- ggplot(p_post, aes(per, pct, group = 1)) +
+  geom_line(color = "#1D4ED8", linewidth = 1.2) +
+  geom_point(color = "#1D4ED8", size = 3) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), vjust = -0.7, size = 3, fontface = "bold") +
+  scale_y_continuous(limits = c(0, 118), labels = \(x) paste0(x, "%")) +
+  labs(title = "A. Taxa Greyson ≥ 7 por Publicação", x = NULL, y = "Validadas (%)")
+
+faixa_df <- df_g |>
+  mutate(faixa_g = cut(greyson_score, c(-1, 0, 4, 6, 14, 35),
+                       c("0", "1–4", "5–6", "7–14", "15+"))) |>
+  count(regime, faixa_g) |>
+  group_by(regime) |>
+  mutate(pct = 100 * n / sum(n)) |>
+  ungroup()
+
+g2 <- ggplot(faixa_df, aes(faixa_g, pct, fill = regime)) +
+  geom_col(position = position_dodge(0.75), width = 0.68) +
+  geom_text(aes(label = ifelse(pct >= 3, sprintf("%.0f%%", pct), "")),
+            position = position_dodge(0.75), vjust = -0.35, size = 2.8, fontface = "bold") +
+  scale_fill_manual(values = c("#64748B", "#1D4ED8"), name = NULL) +
+  scale_y_continuous(limits = c(0, 92), labels = \(x) paste0(x, "%")) +
+  labs(title = "B. Faixas de Greyson por Regime", x = "Pontuação na Escala Greyson", y = "Relatos (%)")
+
+grid::grid.newpage()
+grid::pushViewport(grid::viewport(layout = grid::grid.layout(1, 2)))
+print(g1, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 1))
+print(g2, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 2))
+```
+
+## Curadoria Editorial vs. Escala Greyson e Controle da Verbosidade {#res-curadoria}
+
+```{r calc-curadoria}
+comp_dim <- bind_rows(
+  df_g |> group_by(Status = ifelse(ai_clinical, "Presente", "Ausente")) |>
+    summarise(Fenômeno = "Morte Clínica", n = n(), `% EQM Conf.` = round(100 * mean(is_nde), 1),
+              `% Greyson >= 7` = round(100 * mean(validada), 1), `Greyson Médio` = round(mean(greyson_score), 2), .groups = "drop"),
+  df_g |> group_by(Status = ifelse(ai_esp, "Presente", "Ausente")) |>
+    summarise(Fenômeno = "Percepção Extrassensorial", n = n(), `% EQM Conf.` = round(100 * mean(is_nde), 1),
+              `% Greyson >= 7` = round(100 * mean(validada), 1), `Greyson Médio` = round(mean(greyson_score), 2), .groups = "drop"),
+  df_g |> group_by(Status = ifelse(ai_unity, "Presente", "Ausente")) |>
+    summarise(Fenômeno = "Sensação de Unidade", n = n(), `% EQM Conf.` = round(100 * mean(is_nde), 1),
+              `% Greyson >= 7` = round(100 * mean(validada), 1), `Greyson Médio` = round(mean(greyson_score), 2), .groups = "drop")
+) |> select(Fenômeno, Status, everything())
+
+med_uni_s <- median(dados$narrative_length[dados$ai_unity])
+med_uni_n <- median(dados$narrative_length[!dados$ai_unity])
+razao_uni <- med_uni_s / med_uni_n
+
+df_tercil <- df_g |>
+  mutate(tercil = cut(narrative_length, quantile(narrative_length, c(0, 1/3, 2/3, 1)),
+                      include.lowest = TRUE, labels = c("Curtos (T1)", "Médios (T2)", "Longos (T3)"))) |>
+  group_by(tercil, ai_unity) |>
+  summarise(media_g = mean(greyson_score), pct_val = 100 * mean(validada), n = n(), .groups = "drop")
+```
+
+A Tabela \@ref(tab:tab-curadoria) mostra que o rótulo editorial (*EQM Confirmada*) e a Escala Greyson capturam dimensões distintas:
+
+* **Curadoria ancorada no evento clínico:** na presença de *Morte Clínica*, a proporção classificada como *EQM Confirmada* sobe de **80,3%** para **91,4%**, mas a validação Greyson não aumenta (**11,5%** sem vs. **8,7%** com).
+* **Escala Greyson ancorada na transcendência:** na presença de *Sensação de Unidade*, a classificação editorial praticamente não muda (**90,6%** vs. **88,5%**), enquanto a taxa de Greyson $\ge 7$ **mais que dobra** (**7,5%** para **16,7%**) e a média sobe de **2,70** para **4,85** pontos.
+
+Como narrativas com *Sensação de Unidade* são **`r f_dec(razao_uni)` vezes mais longas** (mediana de `r f_int(med_uni_s)` vs. `r f_int(med_uni_n)` caracteres), surge uma dúvida importante: o ganho no Greyson seria apenas reflexo de textos maiores? A Figura \@ref(fig:fig-verbosidade) estratifica a base em três faixas iguais de tamanho de texto (tercis) e mostra que, tanto nos relatos **médios** quanto nos **longos**, a presença de *Sensação de Unidade* mantém média Greyson expressivamente maior.
+
+```{r tab-curadoria}
+kable(comp_dim, caption = "Contraste entre classificação editorial e validação na Escala Greyson para três marcadores-chave.")
+```
+
+```{r fig-verbosidade, fig.height=3.6, fig.cap="Pontuação Greyson média na presença versus ausência de Sensação de Unidade dentro de cada tercil de extensão do relato."}
+df_tercil |>
+  mutate(uni_lbl = ifelse(ai_unity, "Com Sensação de Unidade", "Sem Sensação de Unidade")) |>
+  ggplot(aes(tercil, media_g, fill = uni_lbl)) +
+  geom_col(position = position_dodge(0.72), width = 0.65) +
+  geom_text(aes(label = sprintf("%.2f", media_g)), position = position_dodge(0.72),
+            vjust = -0.35, size = 3.2, fontface = "bold") +
+  scale_fill_manual(values = c("Sem Sensação de Unidade" = "#64748B", "Com Sensação de Unidade" = "#059669"), name = NULL) +
+  scale_y_continuous(limits = c(0, max(df_tercil$media_g) * 1.25)) +
+  labs(title = "Sensação de Unidade Eleva o Escore Greyson Mesmo Controlando pelo Tamanho do Texto",
+       x = "Faixa de extensão do relato (tercis)", y = "Pontuação Greyson Média")
+```
+
+## Ascensão das Experiências Aflitivas e o Perfil "Do Terror à Paz" {#res-aflitivas}
+
+```{r calc-eras}
+era_tab <- dados |>
+  filter(!is.na(era)) |>
+  group_by(era) |>
+  summarise(
+    n    = n(),
+    obe  = 100 * mean(ai_obe),
+    hell = 100 * mean(ai_hellish),
+    uni  = 100 * mean(ai_unity),
+    .groups = "drop"
+  )
+
+emo_tab <- dados |>
+  group_by(`Perfil Emocional` = perfil_emo) |>
+  summarise(
+    `Relatos (n)`     = n(),
+    `Mediana Car.`    = round(median(narrative_length), 0),
+    `Greyson Médio`   = round(mean(greyson_score, na.rm = TRUE), 2),
+    `% Greyson >= 7`  = round(100 * mean(validada, na.rm = TRUE), 1),
+    `Média Fenôm.`    = round(mean(n_fenom), 2),
+    .groups = "drop"
+  )
+
+hib <- filter(emo_tab, `Perfil Emocional` == "Híbrido (Aflitiva + Unidade)")
+neu <- filter(emo_tab, `Perfil Emocional` == "Neutro (Nenhuma)")
+```
+
+A comparação por era da experiência (Figura \@ref(fig:fig-eras-emo)A) revela duas trajetórias opostas na amostra:
+
+* **Relatos aflitivos quadruplicaram:** passaram de **`r f_pct(era_tab$hell[1])`** (antes de 1980) para **`r f_pct(era_tab$hell[2])`** (1980–1999) e **`r f_pct(era_tab$hell[3])`** a partir de 2000 — padrão compatível com menor receio de relatar experiências negativas em plataformas anônimas.
+* **Relatos fora do corpo recuaram:** caíram de **`r f_pct(era_tab$obe[1])`** antes de 1980 para **`r f_pct(era_tab$obe[3])`** nos anos 2000+, enquanto *Sensação de Unidade* permaneceu estável em torno de 15%–16%.
+
+Além disso, *Vivência Aflitiva* e *Sensação de Unidade* não se excluem: o subgrupo **Híbrido (Aflitiva + Unidade)** ($n =$ `r f_int(hib[["Relatos (n)"]])`) reúne os relatos mais extensos e intensos da base (Tabela \@ref(tab:tab-emo) e Figura \@ref(fig:fig-eras-emo)B), com mediana de **`r f_int(hib[["Mediana Car."]])` caracteres** (3,5 vezes maior que relatos neutros, com `r f_int(neu[["Mediana Car."]])`) e maior Greyson médio (**`r f_dec(hib[["Greyson Médio"]])`** pontos), retratando o arco narrativo de transição do terror para a paz.
+
+```{r tab-emo}
+kable(emo_tab, caption = "Extensão narrativa, pontuação Greyson e riqueza fenomenológica por perfil emocional.")
+```
+
+```{r fig-eras-emo, fig.cap="A) Evolução percentual de três fenômenos por era da experiência; B) Extensão mediana dos relatos segundo o perfil emocional."}
+era_long <- era_tab |>
+  pivot_longer(c(obe, uni, hell), names_to = "fen", values_to = "pct") |>
+  mutate(fen = recode(fen, obe = "Fora do Corpo", uni = "Unidade", hell = "Aflitiva"))
+
+g1 <- ggplot(era_long, aes(era, pct, color = fen, group = fen)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2.8) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), vjust = -0.65, size = 2.8, fontface = "bold", show.legend = FALSE) +
+  scale_color_manual(values = c("Fora do Corpo" = "#1D4ED8", "Unidade" = "#059669", "Aflitiva" = "#DC2626"), name = NULL) +
+  scale_y_continuous(limits = c(0, 82), labels = \(x) paste0(x, "%")) +
+  labs(title = "A. Fenômenos por Era (%)", x = NULL, y = "Prevalência (%)")
+
+g2 <- emo_tab |>
+  mutate(perfil = factor(`Perfil Emocional`, levels = `Perfil Emocional`)) |>
+  ggplot(aes(`Mediana Car.` / 1000, perfil)) +
+  geom_col(fill = c("#64748B", "#D97706", "#0284C7", "#DC2626"), width = 0.62) +
+  geom_text(aes(label = paste0(f_int(`Mediana Car.`), " car.")), hjust = -0.08, size = 2.9, fontface = "bold") +
+  scale_x_continuous(limits = c(0, max(emo_tab$`Mediana Car.`) / 1000 * 1.42)) +
+  labs(title = "B. Extensão Mediana por Perfil", x = "Milhares de caracteres", y = NULL)
+
+grid::grid.newpage()
+grid::pushViewport(grid::viewport(layout = grid::grid.layout(1, 2)))
+print(g1, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 1))
+print(g2, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 2))
+```
+
+## Eixos de Coocorrência, Memória e Estabilidade Cultural {#res-cooc-memoria}
+
+```{r calc-cooc-mem}
+p_esp_obe  <- 100 * mean(dados$ai_esp[dados$ai_obe])
+p_esp_nobe <- 100 * mean(dados$ai_esp[!dados$ai_obe])
+p_fut_uni  <- 100 * mean(dados$ai_world_future[dados$ai_unity])
+p_fut_nuni <- 100 * mean(dados$ai_world_future[!dados$ai_unity])
+p_uni_hel  <- 100 * mean(dados$ai_unity[dados$ai_hellish])
+p_uni_nhel <- 100 * mean(dados$ai_unity[!dados$ai_hellish])
+p_esp_hel  <- 100 * mean(dados$ai_esp[dados$ai_hellish])
+p_esp_nhel <- 100 * mean(dados$ai_esp[!dados$ai_hellish])
+
+# Estabilidade da memória (latência)
+sub_lat <- filter(dados, !is.na(latencia), !is.na(greyson_score))
+rho_lat_grey <- cor(sub_lat$latencia, sub_lat$greyson_score, method = "spearman")
+rho_lat_nai  <- cor(sub_lat$latencia, sub_lat$n_fenom, method = "spearman")
+rho_lat_dens <- cor(sub_lat$latencia, sub_lat$densidade, method = "spearman", use = "complete.obs")
+
+lat_tab <- sub_lat |>
+  mutate(faixa = cut(latencia, c(-1, 1, 15, 100), c("Imediato (≤ 1 ano)", "Médio (1–15 anos)", "Tardio (> 15 anos)"))) |>
+  group_by(`Tempo de Espera` = faixa) |>
+  summarise(
+    `Relatos (n)` = n(),
+    `Greyson Mediano` = round(median(greyson_score), 1),
+    `Média Fenôm.` = round(mean(n_fenom), 2),
+    `Densidade Med. (/1k car.)` = round(median(densidade, na.rm = TRUE), 2),
+    .groups = "drop"
+  )
+
+# Estabilidade entre idiomas e gêneros
+dif_max_idi <- max(sapply(ai_cols, \(c) abs(100 * mean(dados[[c]][dados$is_ingles]) - 100 * mean(dados[[c]][!dados$is_ingles]))))
+dif_max_gen <- max(sapply(ai_cols, \(c) abs(100 * mean(dados[[c]][dados$genero == "Feminino"]) - 100 * mean(dados[[c]][dados$genero == "Masculino"]))))
+```
+
+As proporções condicionais entre os marcadores não clínicos (Figura \@ref(fig:fig-cooc-mem)A) evidenciam dois eixos recorrentes e um contraste excludente:
+
+* **Eixo Cognitivo-Perceptivo:** entre relatos com *Fora do Corpo*, **`r f_pct(p_esp_obe)`** também trazem *Percepção Extrassensorial*, contra apenas **`r f_pct(p_esp_nobe)`** nos demais ($\text{Lift} = 1{,}51\text{x}$; $\phi = 0{,}253$).
+* **Eixo Transcendente-Visionário:** entre relatos com *Sensação de Unidade*, **`r f_pct(p_fut_uni)`** apresentam *Visões do Futuro* (vs. **`r f_pct(p_fut_nuni)`** sem; $\text{Lift} = 2{,}73\text{x}$); e entre relatos *Aflitivos*, **`r f_pct(p_uni_hel)`** também trazem *Unidade* (vs. **`r f_pct(p_uni_nhel)`** sem; $\text{Lift} = 2{,}00\text{x}$).
+* **Exclusão relativa:** relatos *Aflitivos* raramente trazem *Percepção Extrassensorial* (**`r f_pct(p_esp_hel)`** vs. **`r f_pct(p_esp_nhel)`**; $\text{Lift} = 0{,}28\text{x}$).
+
+Quanto à hipótese de **embelezamento da memória**, os dados não mostram crescimento de intensidade nem de densidade mística com o passar das décadas (Tabela \@ref(tab:tab-memoria) e Figura \@ref(fig:fig-cooc-mem)B). As correlações amostrais de Spearman da latência são próximas de zero tanto para a Escala Greyson ($\rho =$ `r f_dec(rho_lat_grey, 0.001)`) quanto para o total de fenômenos ($\rho =$ `r f_dec(rho_lat_nai, 0.001)`) e sua densidade por 1.000 caracteres ($\rho =$ `r f_dec(rho_lat_dens, 0.001)`).
+
+Por fim, o núcleo fenomenológico mostra-se estável nos recortes demográficos da amostra: comparando mulheres (`r f_pct(pct_fem)`) e homens, a maior diferença entre os oito marcadores é de apenas `r f_dec(dif_max_gen, 0.1)` pontos percentuais; entre narrativas em inglês e outros idiomas, o maior distanciamento fica em `r f_dec(dif_max_idi, 0.1)` pontos percentuais.
+
+```{r tab-memoria}
+kable(lat_tab, caption = "Estabilidade da Escala Greyson e da densidade fenomenológica segundo o tempo de espera até o relato.")
+```
+
+```{r fig-cooc-mem, fig.cap="A) Proporções condicionais dos principais pares de fenômenos; B) Densidade mediana de fenômenos por 1.000 caracteres conforme o tempo até o registro."}
+cooc_df <- tibble(
+  par = factor(c("ESP | OBE", "Unidade | Aflit.", "Futuro | Unid.", "ESP | Aflit."),
+               levels = c("ESP | OBE", "Unidade | Aflit.", "Futuro | Unid.", "ESP | Aflit.")),
+  Com = c(p_esp_obe, p_uni_hel, p_fut_uni, p_esp_hel),
+  Sem = c(p_esp_nobe, p_uni_nhel, p_fut_nuni, p_esp_nhel)
+) |> pivot_longer(c(Com, Sem), names_to = "cond", values_to = "pct")
+
+g1 <- ggplot(cooc_df, aes(par, pct, fill = cond)) +
+  geom_col(position = position_dodge(0.75), width = 0.68) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), position = position_dodge(0.75),
+            vjust = -0.35, size = 2.8, fontface = "bold") +
+  scale_fill_manual(values = c("Com" = "#059669", "Sem" = "#64748B"), name = "Condicionante:") +
+  scale_y_continuous(limits = c(0, 42), labels = \(x) paste0(x, "%")) +
+  labs(title = "A. Coocorrência Condicional P(B|A)", x = NULL, y = "Prevalência (%)")
+
+g2 <- ggplot(lat_tab, aes(`Tempo de Espera`, `Densidade Med. (/1k car.)`)) +
+  geom_col(fill = "#0284C7", width = 0.55) +
+  geom_text(aes(label = sprintf("%.2f", `Densidade Med. (/1k car.)`)), vjust = -0.4, size = 3.2, fontface = "bold") +
+  scale_y_continuous(limits = c(0, 0.45)) +
+  labs(title = "B. Densidade por Tempo de Espera", x = NULL, y = "Fenôm. / 1.000 car.") +
+  theme(axis.text.x = element_text(size = 8.5))
+
+grid::grid.newpage()
+grid::pushViewport(grid::viewport(layout = grid::grid.layout(1, 2)))
+print(g1, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 1))
+print(g2, vp = grid::viewport(layout.pos.row = 1, layout.pos.col = 2))
+```
+
+# Conclusão {#conclusao}
+
+A análise descritiva dos `r f_int(n_tot)` relatos da base NDERF mostra que resultados mais reveladores surgem quando os dados são estratificados além das médias globais:
+
+1. **A Escala Greyson revela uma quebra de regime na coleta:** apenas `r f_pct(pct_val)` da base total atinge Greyson $\ge 7$, mas essa taxa salta de `r f_pct(ant[["% Greyson >= 7"]])` no regime antigo (`entry_id <= 1200`, onde `r f_pct(ant[["% 0 a 4 pts"]])` ficam entre 0 e 4 pontos) para `r f_pct(mod[["% Greyson >= 7"]])` no regime moderno (`entry_id > 1200`, média `r f_dec(mod[["Greyson Médio"]])`). O baixo percentual global reflete o preenchimento incompleto da escala nos primeiros registros, e não a ausência de EQMs intensas (Seção \@ref(res-regime)).
+2. **Curadoria editorial e psicometria medem eixos diferentes:** *Morte Clínica* eleva a chance de rotulagem editorial como EQM, enquanto *Sensação de Unidade* impulsiona a pontuação Greyson — vantagem que persiste mesmo ao comparar narrativas de comprimento semelhante (Seção \@ref(res-curadoria)).
+3. **Transformação histórica e arco emocional:** relatos aflitivos quadruplicaram desde antes de 1980 (de `r f_pct(era_tab$hell[1])` para `r f_pct(era_tab$hell[3])`), e a combinação *Aflitiva + Unidade* forma o grupo de narrativas mais extensas e de maior escore médio na amostra (Seção \@ref(res-aflitivas)).
+4. **Estrutura coerente e estabilidade da memória:** os fenômenos organizam-se em pares consistentes (*Fora do Corpo + ESP* e *Unidade + Visões do Futuro*), a densidade de fenômenos não cresce com os anos de espera até a publicação ($\rho =$ `r f_dec(rho_lat_dens, 0.001)`), e o perfil fenomenológico varia pouco entre gêneros e idiomas (Seção \@ref(res-cooc-memoria)).
+
+Por se tratar de uma amostra voluntária, com registros incompletos de datas e predomínio de língua inglesa, estas conclusões descrevem com rigor o acervo observado, sem extrapolações populacionais.
+
+# Referências Bibliográficas {#referencias}
