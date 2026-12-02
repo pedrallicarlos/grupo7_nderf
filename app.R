@@ -1,5 +1,4 @@
 # ==============================================================================
-# ALÉM DO LIMIAR: ANÁLISE ESTATÍSTICA DE EXPERIÊNCIAS DE QUASE-MORTE (NDERF)
 # Arquivo Principal — Conexão no Servidor e Orquestração das 10 Abas
 # ==============================================================================
 # Requisitos de pacotes (CRAN — compatível com shinyapps.io):
@@ -40,7 +39,7 @@ source("aba10_clinico_base.R", encoding = "UTF-8")
 ui <- page_navbar(
   title = tags$span(
     style = "font-weight: 800; letter-spacing: 0.3px; font-size: 0.96rem; white-space: nowrap;",
-    "ALÉM DO LIMIAR • PAINEL DE EQMs"
+    "UM VISLUMBRE DO OUTRO LADO"
   ),
   fillable = FALSE,
   theme = bs_theme(
